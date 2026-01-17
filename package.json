@@ -1,0 +1,16 @@
+{
+  "name": "test-website",
+  "version": "1.0.0",
+  "description": "React website with CDN setup",
+  "scripts": {
+    "start": "serve . -p 3000",
+    "dev": "serve . -p 3000",
+    "serve": "serve . -p 3000"
+  },
+  "keywords": ["react", "website"],
+  "author": "Michael P",
+  "license": "ISC",
+  "devDependencies": {
+    "serve": "^14.2.1"
+  }
+}

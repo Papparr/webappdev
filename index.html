@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Test Website</title>
+    <link rel="stylesheet" href="src/styles/style.css">
+    <!-- React and ReactDOM via CDN -->
+    <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    <!-- Babel Standalone for JSX transformation -->
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <!-- EmailJS -->
+    <script type="text/javascript" src="https://cdn.jsdelivr.net/npm/@emailjs/browser@3/dist/email.min.js"></script>
+</head>
+<body>
+    <div id="root"></div>
+    <script>
+        // Simple module loader that handles Babel transformation
+        (async () => {
+            const modules = {};
+            
+            async function loadAndTransform(url) {
+                if (modules[url]) return modules[url];
+                
+                const response = await fetch(url);
+                let code = await response.text();
+                
+                // Transform JSX
+                let transformed = Babel.transform(code, {
+                    presets: [['react', { runtime: 'classic' }]]
+                }).code;
+                
+                // Transform export statements to module.exports
+                transformed = transformed.replace(/export\s+default\s+/g, 'module.exports.default = ');
+                transformed = transformed.replace(/export\s+const\s+(\w+)\s*=/g, 'module.exports.$1 = ');
+                transformed = transformed.replace(/export\s+function\s+(\w+)/g, 'module.exports.$1 = function');
+                transformed = transformed.replace(/export\s+\{([^}]+)\}/g, (match, exports) => {
+                    const names = exports.split(',').map(s => s.trim());
+                    return names.map(n => `module.exports.${n} = ${n};`).join('\n');
+                });
+                
+                // Replace import statements - we'll handle them manually
+                const importMatches = [];
+                const importRegex = /import\s+([^'"]+)\s+from\s+['"]([^'"]+)['"]/g;
+                let match;
+                while ((match = importRegex.exec(code)) !== null) {
+                    importMatches.push({ spec: match[1].trim(), from: match[2] });
+                }
+                
+                // Load dependencies first
+                const deps = {};
+                for (const imp of importMatches) {
+                    const depUrl = imp.from.startsWith('/') ? imp.from : '/src/' + imp.from.replace(/^\.\.?\//, '');
+                    deps[imp.spec] = await loadAndTransform(depUrl);
+                }
+                
+                // Replace imports in transformed code
+                let finalCode = transformed;
+                for (const imp of importMatches) {
+                    const depUrl = imp.from.startsWith('/') ? imp.from : '/src/' + imp.from.replace(/^\.\.?\//, '');
+                    const dep = await loadAndTransform(depUrl);
+                    
+                    if (imp.spec.startsWith('{')) {
+                        // Named import like { initEmailJS }
+                        const names = imp.spec.match(/\{([^}]+)\}/)[1].split(',').map(s => s.trim());
+                        const importLine = `import ${imp.spec} from '${imp.from}';`;
+                        const replacement = names.map(n => {
+                            const value = dep[n] !== undefined ? dep[n] : (dep.default && dep.default[n]) || dep;
+                            return `const ${n} = ${JSON.stringify(value)};`;
+                        }).join('\n');
+                        finalCode = finalCode.replace(importLine, replacement);
+                    } else {
+                        // Default import
+                        const importLine = `import ${imp.spec} from '${imp.from}';`;
+                        const value = dep.default !== undefined ? dep.default : dep;
+                        finalCode = finalCode.replace(importLine, `const ${imp.spec} = ${JSON.stringify(value)};`);
+                    }
+                }
+                
+                // Wrap in module context
+                const wrapped = `
+                    (function() {
+                        const exports = {};
+                        const module = { exports };
+                        ${finalCode}
+                        return module.exports.default !== undefined ? module.exports.default : module.exports;
+                    })()
+                `;
+                
+                try {
+                    const result = eval(wrapped);
+                    modules[url] = result;
+                    return result;
+                } catch (e) {
+                    console.error(`Error in ${url}:`, e);
+                    // If it's main.js, try executing the code directly
+                    if (url.includes('main.js')) {
+                        try {
+                            eval(finalCode);
+                            return {};
+                        } catch (e2) {
+                            console.error('Direct execution also failed:', e2);
+                        }
+                    }
+                    throw e;
+                }
+            }
+            
+            try {
+                // Load utils first
+                const config = await loadAndTransform('/src/utils/config.js');
+                const helpers = await loadAndTransform('/src/utils/helpers.js');
+                
+                // Load components
+                const Navigation = await loadAndTransform('/src/components/Navigation.js');
+                const Hero = await loadAndTransform('/src/components/Hero.js');
+                const FeatureCard = await loadAndTransform('/src/components/FeatureCard.js');
+                const About = await loadAndTransform('/src/components/About.js');
+                const ContactForm = await loadAndTransform('/src/components/ContactForm.js');
+                const Footer = await loadAndTransform('/src/components/Footer.js');
+                const App = await loadAndTransform('/src/components/App.js');
+                
+                // Execute main.js - it will handle initialization and rendering
+                await loadAndTransform('/src/main.js');
+            } catch (error) {
+                console.error('Failed to load application:', error);
+                document.getElementById('root').innerHTML = '<p style="color: red; padding: 20px;">Error loading application. Check console for details.</p>';
+            }
+        })();
+    </script>
+</body>
+</html>
